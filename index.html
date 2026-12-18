@@ -1,3 +1,8 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ficha de Retorno de Unidad</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:wght@600;700&display=swap">
@@ -374,8 +379,9 @@
     .tick { font-size: 9px; }
 
     #photo-section.no-photos { display: none; }
-    .photos { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 6px; }
-    .photo { gap: 2px; break-inside: avoid; }
+    .photos { display: block; }
+    .photo { display: inline-block; vertical-align: top; width: calc((100% - 18px) / 4); margin: 0 6px 8px 0; break-inside: avoid; page-break-inside: avoid; }
+    .photo:nth-of-type(4n) { margin-right: 0; }
     .photo-img { background: #EEF2F1; border-radius: 2px; }
     .cap-print { font-size: 8.5px; text-align: center; line-height: 1.25; overflow-wrap: anywhere; }
     .foot { font-size: 8px; padding-top: 6px; }
@@ -383,11 +389,14 @@
   @media (prefers-reduced-motion: reduce) { .photo-img::after { transition: none; } }
 </style>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
+</head>
+<body>
 <div class="toolbar no-print" id="toolbar" hidden>
-  <span class="hint">En el cuadro de impresión elige «Guardar como PDF».</span>
+  <span class="hint">Se descarga un PDF con la ficha y todas las fotos.</span>
   <button type="button" class="btn-primary" id="btn-pdf">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2"/><rect x="6" y="14" width="12" height="7"/></svg>
-    Guardar como PDF
+    <span id="btn-pdf-text">Guardar como PDF</span>
   </button>
 </div>
 
@@ -580,7 +589,7 @@
   try {
     if (window.top === window.self) {
       toolbar.hidden = false;
-      document.getElementById('btn-pdf').addEventListener('click', function () { window.print(); });
+      document.getElementById('btn-pdf').addEventListener('click', function () { makePdf(); });
     }
   } catch (e) { /* embedded: keep the button hidden */ }
 
@@ -915,5 +924,219 @@
   grid.addEventListener('drop', function (e) {
     if (e.dataTransfer && e.dataTransfer.files) handleFiles(e.dataTransfer.files);
   });
+
+  /* ---------- PDF generator (no browser header/footer; photos never split across pages) ---------- */
+  var PDF_LIB_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+  function loadImg(url) {
+    return new Promise(function (res, rej) {
+      var im = new Image();
+      im.onload = function () { res(im); };
+      im.onerror = function () { rej(new Error('img')); };
+      im.src = url;
+    });
+  }
+  function toData(url, maxSide, type, q) {
+    return loadImg(url).then(function (im) {
+      var w = im.naturalWidth, h = im.naturalHeight, k = Math.min(1, maxSide / Math.max(w, h));
+      var cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
+      var c = cv.getContext('2d');
+      if (type === 'image/jpeg') { c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); }
+      c.drawImage(im, 0, 0, cv.width, cv.height);
+      var out = { data: cv.toDataURL(type, q), w: cv.width, h: cv.height };
+      cv.width = cv.height = 0;
+      return out;
+    });
+  }
+  function fv(id) { var e = document.getElementById(id); return e ? String(e.value || '').trim() : ''; }
+  function sv(id) { var e = document.getElementById(id); if (!e) return ''; return e.value === '__otro' ? fv(e.dataset.other) : String(e.value || ''); }
+
+  async function makePdf() {
+    var btn = document.getElementById('btn-pdf');
+    var label = document.getElementById('btn-pdf-text');
+    btn.disabled = true;
+    label.textContent = 'Generando PDF…';
+    try {
+      if (!window.jspdf) throw new Error('lib');
+      var jsPDF = window.jspdf.jsPDF;
+      var doc = new jsPDF({ unit: 'pt', format: 'letter' });
+      var PW = 612, PH = 792, M = 30, CW = PW - 2 * M, BOT = PH - M - 10;
+      var TEAL = '#0E7C6B', DEEP = '#0A5A4E', INK = '#17211E', INK2 = '#566661', LINE = '#C6D2CE', ALERT = '#A3411B', TRACK = '#DCE5E2', WASH = '#EEF2F1';
+      function rgb(h) { return [parseInt(h.substr(1, 2), 16), parseInt(h.substr(3, 2), 16), parseInt(h.substr(5, 2), 16)]; }
+      function fill(h) { var c = rgb(h); doc.setFillColor(c[0], c[1], c[2]); }
+      function draw(h) { var c = rgb(h); doc.setDrawColor(c[0], c[1], c[2]); }
+      function ink(h) { var c = rgb(h); doc.setTextColor(c[0], c[1], c[2]); }
+      function font(style, size) { doc.setFont('helvetica', style); doc.setFontSize(size); }
+
+      var y = M;
+
+      /* header */
+      try {
+        var logo = await toData('logo.png', 700, 'image/png');
+        var lh = 34, lw = lh * logo.w / logo.h;
+        doc.addImage(logo.data, 'PNG', PW - M - lw, y, lw, lh);
+      } catch (e) { /* sin logo: el PDF se genera igual */ }
+      font('bold', 20); ink(INK); doc.text('Ficha de Retorno de Unidad', M, y + 17);
+      font('normal', 9); ink(INK2); doc.text('Alquiler de vehículo · Devolución de unidad', M, y + 31);
+      y += 44;
+      draw(TEAL); doc.setLineWidth(1.3); doc.line(M, y, PW - M, y);
+      y += 16;
+
+      function section(title, right) {
+        font('bold', 11.5); ink(DEEP); doc.text(title, M, y + 9);
+        if (right) { font('normal', 8.5); ink(INK2); doc.text(right, PW - M, y + 9, { align: 'right' }); }
+        y += 18;
+      }
+      function field(lbl, value, x, top, w, opts) {
+        opts = opts || {};
+        var h = 22;
+        font('bold', 6.5); ink(INK2); doc.text(lbl.toUpperCase(), x, top + 6);
+        draw(LINE); doc.setLineWidth(0.8); fill('#FFFFFF');
+        doc.roundedRect(x, top + 9, w, h, 2, 2, 'FD');
+        var tx = x + 7;
+        if (opts.swatch !== undefined) {
+          draw('#9AA7A2'); doc.setLineWidth(0.6);
+          if (opts.swatch) { fill(opts.swatch); doc.circle(x + 12, top + 9 + h / 2, 4.5, 'FD'); }
+          else { doc.circle(x + 12, top + 9 + h / 2, 4.5, 'S'); }
+          tx = x + 22;
+        }
+        font('normal', 9.5); ink(INK);
+        var t = doc.splitTextToSize(value || '', w - (tx - x) - 6)[0] || '';
+        doc.text(t, tx, top + 9 + h / 2 + 3.3);
+        return top + 9 + h;
+      }
+
+      /* datos de la unidad */
+      section('Datos de la unidad');
+      var gap = 8, cw4 = (CW - 3 * gap) / 4;
+      var colorName = '', colorHex = null;
+      if (chosen >= 0) {
+        var it = colorItems[chosen];
+        colorName = it[1] ? it[0] : fv('f-color-otro');
+        colorHex = it[1] || null;
+      }
+      var e1 = y;
+      field('Marca / Modelo', sv('f-modelo'), M, y, cw4);
+      field('Placa', fv('f-placa'), M + (cw4 + gap), y, cw4);
+      e1 = field('Color', colorName, M + 2 * (cw4 + gap), y, cw4, { swatch: colorHex });
+      field('Agencia', sv('f-agencia'), M + 3 * (cw4 + gap), y, cw4);
+      y = e1 + 7;
+      var odo = fv('f-odometro');
+      var odoTxt = odo ? odo + ' ' + document.getElementById('f-odometro-u').value : '';
+      field('Odómetro al retorno', odoTxt, M, y, cw4);
+      e1 = field('Lugar de devolución', sv('f-lugar'), M + (cw4 + gap), y, cw4 * 3 + gap * 2);
+      y = e1 + 14;
+
+      /* entrega y recepción */
+      section('Entrega y recepción');
+      var cw3 = (CW - 2 * gap) / 3;
+      var fd = fv('f-fecha'), fdTxt = fd ? fd.split('-').reverse().join('/') : '';
+      field('Entregado por', fv('f-entrega'), M, y, cw3);
+      field('Recibido por', fv('f-recibe'), M + (cw3 + gap), y, cw3);
+      e1 = field('Fecha', fdTxt, M + 2 * (cw3 + gap), y, cw3);
+      y = e1 + 14;
+
+      /* estado, observaciones y combustible */
+      section('Estado, observaciones y combustible');
+      var checked = Array.prototype.slice.call(document.querySelectorAll('#state input:checked'));
+      if (checked.length) {
+        font('bold', 6.5); ink(INK2); doc.text('ESTADO DE LA UNIDAD', M, y + 6);
+        y += 11;
+        var cx = M;
+        font('normal', 8.5);
+        checked.forEach(function (cb) {
+          var txt = cb.nextElementSibling.textContent;
+          var w = doc.getTextWidth(txt) + 16;
+          if (cx + w > PW - M) { cx = M; y += 21; }
+          fill(cb.parentElement.classList.contains('ok') ? TEAL : ALERT);
+          doc.roundedRect(cx, y, w, 16, 8, 8, 'F');
+          ink('#FFFFFF'); doc.text(txt, cx + 8, y + 11);
+          cx += w + 6;
+        });
+        y += 24;
+      }
+
+      var fuelW = 170, obsW = CW - 8 - fuelW;
+      var obsText = fv('f-obs');
+      font('normal', 9);
+      var obsLines = doc.splitTextToSize(obsText, obsW - 16);
+      var boxH = Math.max(92, obsLines.length * 11.5 + 18);
+      if (y + 9 + boxH > BOT) { doc.addPage(); y = M; }
+      font('bold', 6.5); ink(INK2); doc.text('OBSERVACIONES', M, y + 6);
+      var by = y + 9;
+      draw(LINE); doc.setLineWidth(0.8); fill('#FFFFFF');
+      doc.roundedRect(M, by, obsW, boxH, 2, 2, 'FD');
+      font('normal', 9); ink(INK);
+      if (obsLines.length) doc.text(obsLines, M + 8, by + 14, { lineHeightFactor: 1.28 });
+
+      /* fuel panel */
+      var fx = M + obsW + 8, level = Number(document.getElementById('fuel').value);
+      draw(LINE); doc.setLineWidth(0.8); fill('#FFFFFF');
+      doc.roundedRect(fx, by, fuelW, boxH, 2, 2, 'FD');
+      font('bold', 6.5); ink(INK2); doc.text('NIVEL DE COMBUSTIBLE AL RETORNO', fx + 10, by + 14);
+      doc.setFont('courier', 'bold'); doc.setFontSize(22); ink(INK); doc.text(level + '%', fx + 10, by + 40);
+      var word = document.getElementById('fuel-word').textContent.replace('≈', '~');
+      font('bold', 8); var ww = doc.getTextWidth(word) + 14;
+      fill('#E2F0ED'); doc.roundedRect(fx + fuelW - 10 - ww, by + 27, ww, 15, 7.5, 7.5, 'F');
+      ink(DEEP); doc.text(word, fx + fuelW - 10 - ww / 2, by + 37.5, { align: 'center' });
+      var tx0 = fx + 16, tx1 = fx + fuelW - 16, ty = by + 54, th = 7;
+      fill(TRACK); draw(LINE); doc.setLineWidth(0.6); doc.roundedRect(tx0, ty, tx1 - tx0, th, 3.5, 3.5, 'FD');
+      if (level > 0) { fill(TEAL); doc.roundedRect(tx0, ty, Math.max(th, (tx1 - tx0) * level / 100), th, 3.5, 3.5, 'F'); }
+      var kx = tx0 + (tx1 - tx0) * level / 100;
+      fill('#FFFFFF'); draw(DEEP); doc.setLineWidth(2.4); doc.circle(kx, ty + th / 2, 6, 'FD');
+      font('bold', 7.5); ink(INK2); draw(INK2); doc.setLineWidth(0.6);
+      [['E', 0], ['¼', .25], ['½', .5], ['¾', .75], ['F', 1]].forEach(function (m) {
+        var px = tx0 + (tx1 - tx0) * m[1];
+        doc.line(px, ty + 14, px, ty + 18);
+        doc.text(m[0], px, ty + 27, { align: 'center' });
+      });
+      y = by + boxH + 16;
+
+      /* photos: whole rows only, never split */
+      var cards = Array.prototype.slice.call(grid.querySelectorAll('.photo'));
+      if (cards.length) {
+        var cols = 4, pg = 8, pcw = (CW - (cols - 1) * pg) / cols, imgH = pcw * 3 / 4, capH = 22, rowH = imgH + 4 + capH;
+        if (y + 18 + rowH > BOT) { doc.addPage(); y = M; }
+        section('Registro fotográfico', cards.length + (cards.length === 1 ? ' foto' : ' fotos'));
+        for (var i = 0; i < cards.length; i++) {
+          var col = i % cols;
+          if (col === 0 && i > 0) {
+            y += rowH + pg;
+            if (y + rowH > BOT) { doc.addPage(); y = M; }
+          }
+          var px = M + col * (pcw + pg);
+          fill(WASH); doc.roundedRect(px, y, pcw, imgH, 2, 2, 'F');
+          var pic = await toData(cards[i].querySelector('img').src, 900, 'image/jpeg', 0.8);
+          var sc = Math.min(pcw / pic.w, imgH / pic.h), dw = pic.w * sc, dh = pic.h * sc;
+          doc.addImage(pic.data, 'JPEG', px + (pcw - dw) / 2, y + (imgH - dh) / 2, dw, dh);
+          font('normal', 7.5); ink(INK);
+          var cap = doc.splitTextToSize(cards[i].querySelector('.photo-bar input').value || '', pcw - 2).slice(0, 2);
+          doc.text(cap, px + pcw / 2, y + imgH + 10, { align: 'center' });
+          label.textContent = 'Generando PDF… ' + (i + 1) + '/' + cards.length;
+        }
+      }
+
+      /* footer on every page */
+      var n = doc.getNumberOfPages();
+      for (var p = 1; p <= n; p++) {
+        doc.setPage(p);
+        font('normal', 7); ink(INK2);
+        doc.text('London Consulting Group · Ficha de Retorno de Unidad · Página ' + p + ' de ' + n, PW / 2, PH - 16, { align: 'center' });
+      }
+
+      var plate = (fv('f-placa') || 'Unidad').replace(/[^A-Za-z0-9-]+/g, '');
+      doc.save('Ficha_Retorno_' + plate + (fd ? '_' + fd : '') + '.pdf');
+      label.textContent = 'PDF descargado';
+      setTimeout(function () { label.textContent = 'Guardar como PDF'; btn.disabled = false; }, 2500);
+    } catch (err) {
+      if (window.console) console.error('PDF error:', err && (err.stack || err.message || err));
+      label.textContent = 'Guardar como PDF';
+      btn.disabled = false;
+      window.print();   /* fallback if the PDF library could not load */
+    }
+  }
+
 })();
 </script>
+</body>
+</html>
