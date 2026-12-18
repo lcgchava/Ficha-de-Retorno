@@ -733,6 +733,43 @@
     document.getElementById('photo-note').hidden = n > 0;
   }
 
+  /* Phone photos are 3-8 MB and ~48 MB once decoded; a few of them at full size
+     exhaust the browser's memory and the tab reloads. Shrink each one to a screen/PDF-sized
+     JPEG first, one at a time, and keep only that small copy. */
+  var MAX_SIDE = 1280;
+  function shrink(file) {
+    return new Promise(function (resolve) {
+      var url = URL.createObjectURL(file);
+      var im = new Image();
+      im.decoding = 'async';
+      function done(result) {
+        im.onload = im.onerror = null;
+        im.src = '';
+        URL.revokeObjectURL(url);
+        resolve(result);
+      }
+      im.onload = function () {
+        try {
+          var w = im.naturalWidth, h = im.naturalHeight;
+          var k = Math.min(1, MAX_SIDE / Math.max(w, h));
+          var cv = document.createElement('canvas');
+          cv.width = Math.max(1, Math.round(w * k));
+          cv.height = Math.max(1, Math.round(h * k));
+          var ctx = cv.getContext('2d');
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, cv.width, cv.height);
+          ctx.drawImage(im, 0, 0, cv.width, cv.height);
+          cv.toBlob(function (blob) {
+            cv.width = cv.height = 0;
+            done(blob || file);
+          }, 'image/jpeg', 0.82);
+        } catch (e) { done(file); }
+      };
+      im.onerror = function () { done(file); };
+      im.src = url;
+    });
+  }
+
   function setImage(img, file) {
     if (img.dataset.blob === '1') URL.revokeObjectURL(img.src);
     img.src = URL.createObjectURL(file);
@@ -750,6 +787,7 @@
     imgBtn.setAttribute('aria-label', 'Cambiar esta foto');
     var img = document.createElement('img');
     img.alt = caption;
+    img.decoding = 'async';
     if (file) { setImage(img, file); } else { img.src = src; }
     imgBtn.appendChild(img);
 
@@ -760,8 +798,9 @@
     replaceInput.id = 'replace-' + uid;
     imgBtn.addEventListener('click', function () { replaceInput.click(); });
     replaceInput.addEventListener('change', function () {
-      if (replaceInput.files && replaceInput.files[0]) setImage(img, replaceInput.files[0]);
+      var f = replaceInput.files && replaceInput.files[0];
       replaceInput.value = '';
+      if (f) shrink(f).then(function (b) { setImage(img, b); });
     });
 
     var bar = document.createElement('div');
@@ -794,12 +833,21 @@
     updateCount();
   }
 
+  var queue = Promise.resolve();
   function handleFiles(files) {
-    Array.prototype.forEach.call(files, function (f) {
-      if (!f.type || f.type.indexOf('image/') !== 0) return;
-      var n = grid.querySelectorAll('.photo').length + 1;
-      addCard(null, 'Foto ' + n, f);
+    var list = Array.prototype.filter.call(files, function (f) { return f.type && f.type.indexOf('image/') === 0; });
+    var left = list.length;
+    list.forEach(function (f) {
+      queue = queue.then(function () {
+        countEl.textContent = 'Procesando… faltan ' + left;
+        return shrink(f).then(function (blob) {
+          var n = grid.querySelectorAll('.photo').length + 1;
+          addCard(null, 'Foto ' + n, blob);
+          left -= 1;
+        });
+      });
     });
+    queue = queue.then(updateCount);
   }
 
   initial.forEach(function (p) { addCard(p[0], p[1]); });
