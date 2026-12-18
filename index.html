@@ -26,6 +26,10 @@
   }
 
   * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  .print-only { display: none; }
+  input[type="date"] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; text-align: left; }
+  input[type="date"]::-webkit-date-and-time-value { text-align: left; }
   body {
     background: var(--ground);
     color: var(--ink);
@@ -321,27 +325,60 @@
   select:required:invalid { color: #93A29D; }
   .note { font-size: 12px; color: var(--ink-2); margin: 12px 0 0; max-width: 62ch; }
 
-  @page { size: letter; margin: 12mm; }
+  /* Print: one fixed, compact layout whatever the screen width (a phone prints at phone width) */
+  @page { size: letter; margin: 9mm; }
   @media print {
     * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    body { background: #fff; padding: 0; font-size: 13px; }
-    .sheet { border: 0; padding: 0; gap: 22px; max-width: none; }
-    .no-print, .toolbar, .btn-text, .add-wrap, .fuel-hint, .photo-img::after, .chip:has(input:not(:checked)) { display: none !important; }
+    html, body { background: #fff; }
+    body { padding: 0; font-size: 10.5px; line-height: 1.3; }
+    .sheet { border: 0; border-radius: 0; padding: 0; gap: 11px; max-width: none; }
+    .no-print, .toolbar, .btn-text, .add-wrap, .fuel-hint, .photo-img::after, .chip:has(input:not(:checked)), .photo-bar input, .field textarea { display: none !important; }
+    .print-only { display: block !important; }
     .chip input:not(:checked) + span { display: none; }
-    select { background-image: none; padding-right: 12px; }
-    .field.is-other select { display: none; }
-    .combo select { background-color: #fff; }
-    textarea { resize: none; }
+    .chips:not(:has(input:checked)) { display: none; }
+
+    .head { flex-wrap: nowrap; align-items: center; gap: 10px; padding-bottom: 8px; border-bottom-width: 1.5px; }
+    .head-text { flex: 1 1 auto; }
+    h1 { font-size: 21px; margin: 0 0 2px; }
+    .sub { font-size: 10.5px; }
+    .logo { height: 38px; }
+    h2 { font-size: 13px; margin: 0 0 6px; break-after: avoid; }
+    h2 .count { font-size: 10px; }
+
+    .grid { gap: 7px 8px; }
+    .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+    .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+    .field-wide { grid-column: span 3 !important; }
+    .field { gap: 3px; }
+    .field > label, .label { font-size: 8px; letter-spacing: 0.06em; }
+    input[type="text"], input[type="date"], input[type="number"], select, .cdd-btn { font-size: 11px; min-height: 26px; padding: 4px 8px; }
+    select { background-image: none; padding-right: 8px; }
+    .combo select { width: 52px; background-color: #fff; }
+    .field.is-other select, .field.is-other .cdd { display: none; }
     select:required:invalid { color: transparent; }
     .cdd-list { display: none !important; }
-    .cdd-btn { background-image: none; padding-right: 12px; }
+    .cdd-btn { background-image: none; padding-right: 8px; gap: 6px; }
     .cdd-btn.placeholder .cdd-text { color: transparent; }
-    .field.is-other .cdd { display: none; }
+    .swatch { width: 12px; height: 12px; }
+    input::placeholder { color: transparent; }
+
+    .chip span { min-height: 0; padding: 3px 10px; font-size: 10.5px; }
+    .chips { margin: 0 0 8px; }
+    .notes-row { grid-template-columns: minmax(0, 1fr) 190px !important; gap: 8px; }
+    .print-obs { border: 1px solid var(--line); border-radius: 3px; padding: 6px 8px; min-height: 84px; font-size: 11px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .fuel { padding: 8px 10px; gap: 4px; }
+    .fuel-pct { font-size: 22px; }
+    .fuel-word { font-size: 10px; padding: 2px 7px; }
+    input[type="range"] { height: 24px; }
+    .ticks { height: 22px; margin-top: -2px; }
+    .tick { font-size: 9px; }
+
     #photo-section.no-photos { display: none; }
-    .photos { grid-template-columns: repeat(2, 1fr); }
-    #photo-section { break-before: page; }
-    .photo { break-inside: avoid; }
-    .photo-bar input[type="text"] { border-color: transparent; padding-left: 0; }
+    .photos { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 6px; }
+    .photo { gap: 2px; break-inside: avoid; }
+    .photo-img { background: #EEF2F1; border-radius: 2px; }
+    .cap-print { font-size: 8.5px; text-align: center; line-height: 1.25; overflow-wrap: anywhere; }
+    .foot { font-size: 8px; padding-top: 6px; }
   }
   @media (prefers-reduced-motion: reduce) { .photo-img::after { transition: none; } }
 </style>
@@ -487,6 +524,7 @@
       <div class="field">
         <label for="f-obs">Observaciones</label>
         <textarea id="f-obs" placeholder="Detalla dónde está cada daño, objetos olvidados o cualquier comentario sobre el estado de la unidad."></textarea>
+        <div class="print-only print-obs" id="obs-print"></div>
       </div>
       <div class="fuel">
         <span class="label" id="fuel-label">Nivel de combustible al retorno</span>
@@ -693,6 +731,14 @@
     });
   });
 
+  /* ---------- Observations: printable copy (a textarea prints clipped) ---------- */
+  var obs = document.getElementById('f-obs');
+  var obsP = document.getElementById('obs-print');
+  function syncObs() { obsP.textContent = obs.value; }
+  obs.addEventListener('input', syncObs);
+  window.addEventListener('beforeprint', syncObs);
+  syncObs();
+
   /* ---------- Fuel slider ---------- */
   var fuel = document.getElementById('fuel');
   var pctEl = document.getElementById('fuel-pct');
@@ -813,7 +859,10 @@
     cap.autocomplete = 'off';
     cap.placeholder = 'Elige o escribe una descripción';
     cap.setAttribute('aria-label', 'Descripción de la foto');
-    cap.addEventListener('input', function () { img.alt = cap.value; });
+    var capP = document.createElement('span');
+    capP.className = 'print-only cap-print';
+    capP.textContent = caption;
+    cap.addEventListener('input', function () { img.alt = cap.value; capP.textContent = cap.value; });
     var del = document.createElement('button');
     del.type = 'button';
     del.className = 'btn-text';
@@ -824,6 +873,7 @@
       updateCount();
     });
     bar.appendChild(cap);
+    bar.appendChild(capP);
     bar.appendChild(del);
 
     fig.appendChild(imgBtn);
